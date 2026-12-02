@@ -66,6 +66,76 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 5. **Sürgü aralıkları `registry.py`'den alınmalı**, elle yazılmamalı. Aralıklar test ediliyor (`tests/test_registry.py`): uç değerlerde bile görüntü katlanmıyor.
 6. **Yan profil:** Kurbağa ve Cilveli Yüz tek gözle de çalışır (`any_of_points`). Cilveli Yüz profilde kaş kaldırmayı uygulamaz.
 
+## Manuel nokta seçimi
+
+### Hangi efekt hangi noktaları ister
+
+| Nokta | Zürafa | Sıkışmış Yüz | Kurbağa | Cilveli Yüz |
+|---|---|---|---|---|
+| `neck_top` | gerekli | | | |
+| `neck_bottom` | gerekli | | | |
+| `face_top` | | gerekli | | |
+| `chin` | | gerekli | gerekli | gerekli |
+| `face_left`, `face_right` | isteğe bağlı | gerekli | gerekli | gerekli |
+| `left_eye`, `right_eye` | | | en az biri | en az biri |
+| `mouth` | | | | isteğe bağlı |
+
+- **İsteğe bağlı** noktalar sonucu iyileştirir. Zürafa'da `face_left`/`face_right` varsa kafa bloğu bunlara göre genişler. Cilveli Yüz'de `mouth` yoksa ağız, göz ortası ile çene arasındaki eksenin %75'inde varsayılır. Bu isteğe bağlı noktalar `registry.py`'de **yer almıyor**; arayüz bunları ayrıca sunmalı.
+- **"En az biri":** İki göz varsa efekt önden çekim modunda, tek göz varsa yan profil modunda çalışır.
+
+### Her nokta tam olarak nereye tıklanır
+
+| Nokta | Tıklanacak yer |
+|---|---|
+| `left_eye` | **Görüntüde soldaki** gözün göz bebeği (kişinin sağ gözü) |
+| `right_eye` | **Görüntüde sağdaki** gözün göz bebeği |
+| `chin` | Çenenin en alt ucu (çene kemiği, sakal değil) |
+| `face_left` | Görüntüde soldaki yüz kenarı, elmacık kemiği hizasında; **saç ve kulak değil**, yüzün derisinin bittiği yer |
+| `face_right` | Aynı şekilde, görüntüde sağdaki yüz kenarı |
+| `face_top` | Alnın üstü / saç çizgisi, yüzün orta hattında |
+| `neck_top` | Çenenin hemen altında, boynun ortası |
+| `neck_bottom` | Boynun bittiği yer (omuz / yaka hizası), boynun ortası |
+| `mouth` | İki dudağın birleştiği çizginin ortası |
+
+### Sol / sağ kuralı (önemli)
+
+"Sol" ve "sağ" her zaman **görüntüdeki** tarafı ifade eder, kişinin kendi sağı/solu değil:
+
+- `left_eye` ile `face_left`, görüntüde daha **küçük x** değerine sahip olmalı.
+- `right_eye` ile `face_right`, daha **büyük x** değerine sahip olmalı.
+
+Çekirdek bu sırayı şu an **kontrol etmiyor** ve ters girilen noktalar hata vermeden yanlış sonuç üretiyor:
+
+- Gözler ters girilirse Cilveli Yüz kaşı yukarı kaldırmak yerine aşağı indirir ve yanlış gözü kısar.
+- `face_left`/`face_right` ters girilirse Sıkışmış Yüz, Kurbağa ve Cilveli Yüz genişlik hesabını yanlış tarafa uygular.
+
+Bu yüzden arayüz, iki nokta da girildiğinde sol noktanın x değeri sağdakinden büyükse ikisini **otomatik olarak yer değiştirmeli** ya da kullanıcıyı uyarmalı.
+
+### Yan profil
+
+- Yalnızca **görünen göz** tıklanır, görünmeyen göz için nokta girilmez. Görünen göz `left_eye` ya da `right_eye` anahtarıyla girilebilir; efektler hangisi varsa onu kullanır.
+- `face_left` ve `face_right`, elmacık hizasındaki iki dış kenardır. Bunlardan biri kulağın önü (yüzün arkası), diğeri yüzün ön kenarıdır. Sol/sağ kuralı burada da geçerli: görüntüde soldaki kenar `face_left`.
+- Dört efekt de profilde çalışır. Kurbağa ve Cilveli Yüz tek göz görünce ayrı bir profil moduna geçer; Cilveli Yüz bu durumda kaş kaldırmayı uygulamaz. Zürafa ve Sıkışmış Yüz göz noktası istemez.
+
+### Önerilen akış
+
+1. Görüntü yüklenince `detect_face_points` **bir kez** çalıştırılır.
+2. Bulunan noktalar görüntünün üzerinde etiketleriyle gösterilir. **Otomatik noktalar yanlış olabilir**, bu yüzden kullanıcı her noktayı sürükleyip düzeltebilmeli ya da yeniden tıklayabilmeli.
+3. Seçilen efektin eksik noktaları (`missing_points`) teker teker, `POINT_LABELS` etiketiyle istenir. Sırayla tıklama için `region_select.points_from_clicks(ordered_keys, clicks)` kullanılabilir.
+4. Tüm efektler **tek ve ortak** bir `points` sözlüğü kullanır. Efekt değiştirildiğinde sözlük korunur; yalnızca yeni efektin istediği eksik noktalar sorulur.
+5. Bir nokta değiştiğinde efekt yeniden çalıştırılır; otomatik tespit tekrar çalıştırılmaz.
+
+### Geçersiz konumlar
+
+Noktalar eksiksiz olsa da konumları geçersizse efekt `run_effect_safely` üzerinden Türkçe bir hata mesajı döndürür. Arayüz bu mesajı kullanıcıya göstermeli. Örnekler:
+
+- `neck_bottom, neck_top'tan daha aşağıda olmalı` (Zürafa)
+- `face_top ile chin birbirine çok yakın` (Sıkışmış Yüz)
+- `chin göz hizasına çok yakın`
+- `left_eye ile right_eye birbirine çok yakın`
+- `face_left / face_right yüzün orta hattına çok yakın`
+- `mouth noktası çeneye çok yakın` (Cilveli Yüz)
+
 ## Efekt kataloğu (`EFFECTS`)
 
 Her `EffectSpec` şunları içerir:
@@ -99,6 +169,8 @@ ok, png = cv2.imencode(".png", result.output)   # png.tobytes() indirilebilir
 ## Çalışma düzeni
 
 - Arayüz çalışması `ui` dalında yapılır; bitince `main`'e pull request açılır.
+- `main` dalına doğrudan push yapılamaz; değişiklikler yalnızca pull request ile girer.
+- Her pull request'te ve `main`/`ui` dallarına her push'ta GitHub Actions tüm testleri (`pytest`) otomatik çalıştırır (`.github/workflows/tests.yml`). **Testler geçmeden pull request `main`'e birleştirilemez.**
+- Pull request açmadan önce testleri yerelde de çalıştırın (`pytest`); arayüz için yeni testler eklenirse onlar da otomatik çalışır.
 - `src/` altındaki çekirdek kodda değişiklik gerekiyorsa önce ekiple konuşun.
-- Pull request öncesi `pytest` çalıştırın.
 - Kod içinde yorum ve docstring kullanılmıyor (ekip kararı); açıklamalar bu tür belgelere yazılıyor.
